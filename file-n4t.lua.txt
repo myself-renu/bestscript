@@ -1,0 +1,283 @@
+-- Joddy0G Roblox Game Enhancement Script
+-- Professional Gaming Utility with Admin Panel
+-- Created with Rayfield UI Library
+
+-- Services
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local StarterGui = game:GetService("StarterGui")
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+
+-- Player Variables
+local Player = Players.LocalPlayer
+local Character = Player.Character or Player.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local RootPart = Character:WaitForChild("HumanoidRootPart")
+
+-- Session Tracking System
+local SessionData = {
+    UserId = Player.UserId,
+    Username = Player.Name,
+    DisplayName = Player.DisplayName,
+    JoinTime = os.time(),
+    SessionStart = tick(),
+    FeaturesUsed = {},
+    LastActivity = tick()
+}
+
+-- User Database (stored in memory for admin panel)
+local UserDatabase = {}
+local AdminPassword = "j0ddyeatcookies"
+local CurrentPassword = ""
+
+-- Load Rayfield UI
+local Rayfield = loadstring(game:HttpGet('https://raw.githubusercontent.com/siriusdebeste/rayfield/main/source.lua'))()
+
+-- Anti-Detection System
+local OriginalWalkSpeed = Humanoid.WalkSpeed
+local OriginalJumpPower = Humanoid.JumpPower
+local OriginalJumpHeight = Humanoid.JumpHeight
+
+-- Utility Functions
+local function Notify(title, content, duration)
+    StarterGui:SetCore("SendNotification", {
+        Title = title,
+        Text = content,
+        Duration = duration or 5
+    })
+end
+
+local function LogFeature(feature)
+    SessionData.FeaturesUsed[feature] = (SessionData.FeaturesUsed[feature] or 0) + 1
+    SessionData.LastActivity = tick()
+    
+    -- Update user database
+    if not UserDatabase[Player.UserId] then
+        UserDatabase[Player.UserId] = {
+            Username = Player.Name,
+            DisplayName = Player.DisplayName,
+            FirstJoin = os.time(),
+            TotalSessions = 0,
+            FeaturesUsed = {}
+        }
+    end
+    
+    UserDatabase[Player.UserId].LastSeen = os.time()
+    UserDatabase[Player.UserId].TotalSessions = UserDatabase[Player.UserId].TotalSessions + 1
+    UserDatabase[Player.UserId].FeaturesUsed[feature] = (UserDatabase[Player.UserId].FeaturesUsed[feature] or 0) + 1
+end
+
+-- Core Features Implementation
+local FlyEnabled = false
+local FlySpeed = 50
+local FlyDirection = Vector3.new(0, 0, 0)
+local BodyVelocity
+local BodyGyro
+
+local function EnableFly()
+    if FlyEnabled then return end
+    
+    FlyEnabled = true
+    LogFeature("Fly")
+    
+    if not BodyVelocity then
+        BodyVelocity = Instance.new("BodyVelocity")
+        BodyVelocity.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        BodyVelocity.P = 5000
+    end
+    
+    if not BodyGyro then
+        BodyGyro = Instance.new("BodyGyro")
+        BodyGyro.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
+        BodyGyro.P = 5000
+    end
+    
+    BodyVelocity.Parent = RootPart
+    BodyGyro.Parent = RootPart
+    Humanoid.StateChanged:Connect(function(oldState, newState)
+        if newState == Enum.HumanoidStateType.Freefall then
+            Humanoid:ChangeState(Enum.HumanoidStateType.Swimming)
+        end
+    end)
+    
+    Notify("Fly Mode", "Enabled - Use WASD + Space/Shift", 3)
+end
+
+local function DisableFly()
+    if not FlyEnabled then return end
+    
+    FlyEnabled = false
+    
+    if BodyVelocity then
+        BodyVelocity:Destroy()
+        BodyVelocity = nil
+    end
+    
+    if BodyGyro then
+        BodyGyro:Destroy()
+        BodyGyro = nil
+    end
+    
+    Notify("Fly Mode", "Disabled", 3)
+end
+
+local flyConnection
+UserInputService.InputBegan:Connect(function(input)
+    if FlyEnabled then
+        if input.KeyCode == Enum.KeyCode.W then
+            FlyDirection = FlyDirection + Vector3.new(0, 0, -1)
+        elseif input.KeyCode == Enum.KeyCode.S then
+            FlyDirection = FlyDirection + Vector3.new(0, 0, 1)
+        elseif input.KeyCode == Enum.KeyCode.A then
+            FlyDirection = FlyDirection + Vector3.new(-1, 0, 0)
+        elseif input.KeyCode == Enum.KeyCode.D then
+            FlyDirection = FlyDirection + Vector3.new(1, 0, 0)
+        elseif input.KeyCode == Enum.KeyCode.Space then
+            FlyDirection = FlyDirection + Vector3.new(0, 1, 0)
+        elseif input.KeyCode == Enum.KeyCode.LeftShift then
+            FlyDirection = FlyDirection + Vector3.new(0, -1, 0)
+        end
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if FlyEnabled then
+        if input.KeyCode == Enum.KeyCode.W then
+            FlyDirection = FlyDirection - Vector3.new(0, 0, -1)
+        elseif input.KeyCode == Enum.KeyCode.S then
+            FlyDirection = FlyDirection - Vector3.new(0, 0, 1)
+        elseif input.KeyCode == Enum.KeyCode.A then
+            FlyDirection = FlyDirection - Vector3.new(-1, 0, 0)
+        elseif input.KeyCode == Enum.KeyCode.D then
+            FlyDirection = FlyDirection - Vector3.new(1, 0, 0)
+        elseif input.KeyCode == Enum.KeyCode.Space then
+            FlyDirection = FlyDirection - Vector3.new(0, 1, 0)
+        elseif input.KeyCode == Enum.KeyCode.LeftShift then
+            FlyDirection = FlyDirection - Vector3.new(0, -1, 0)
+        end
+    end
+end)
+
+flyConnection = RunService.Heartbeat:Connect(function()
+    if FlyEnabled and BodyVelocity then
+        local camera = Workspace.CurrentCamera
+        local lookVector = camera.CFrame.LookVector
+        local rightVector = camera.CFrame.RightVector
+        
+        local moveDirection = (lookVector * FlyDirection.Z + rightVector * FlyDirection.X + Vector3.new(0, FlyDirection.Y, 0))
+        BodyVelocity.Velocity = moveDirection * FlySpeed
+        
+        if BodyGyro then
+            BodyGyro.CFrame = camera.CFrame
+        end
+    end
+end)
+
+-- Speed Boost Feature
+local SpeedMultiplier = 2
+
+local function SetSpeed(multiplier)
+    SpeedMultiplier = multiplier
+    Humanoid.WalkSpeed = OriginalWalkSpeed * multiplier
+    LogFeature("SpeedBoost")
+end
+
+-- Jump Power Enhancement
+local JumpHeight = 50
+
+local function SetJumpPower(height)
+    JumpHeight = height
+    Humanoid.JumpPower = height
+    Humanoid.JumpHeight = height
+    LogFeature("JumpPower")
+end
+
+-- Infinite Jump
+local InfiniteJumpEnabled = false
+local jumpConnection
+
+local function EnableInfiniteJump()
+    if InfiniteJumpEnabled then return end
+    
+    InfiniteJumpEnabled = true
+    LogFeature("InfiniteJump")
+    
+    jumpConnection = UserInputService.JumpRequest:Connect(function()
+        if InfiniteJumpEnabled then
+            Humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end)
+    
+    Notify("Infinite Jump", "Enabled", 3)
+end
+
+local function DisableInfiniteJump()
+    if not InfiniteJumpEnabled then return end
+    
+    InfiniteJumpEnabled = false
+    
+    if jumpConnection then
+        jumpConnection:Disconnect()
+        jumpConnection = nil
+    end
+    
+    Notify("Infinite Jump", "Disabled", 3)
+end
+
+-- Instant Interact Feature
+local InstantInteractEnabled = false
+local interactConnection
+
+local function EnableInstantInteract()
+    if InstantInteractEnabled then return end
+    
+    InstantInteractEnabled = true
+    LogFeature("InstantInteract")
+    
+    interactConnection = UserInputService.InputBegan:Connect(function(input)
+        if InstantInteractEnabled and input.KeyCode == Enum.KeyCode.E then
+            local target = Workspace:FindFirstChildWhichIsA("Model", true)
+            if target and target:FindFirstChild("ClickDetector") then
+                fireclickdetector(target.ClickDetector)
+            end
+        end
+    end)
+    
+    Notify("Instant Interact", "Enabled - Press E to interact", 3)
+end
+
+local function DisableInstantInteract()
+    if not InstantInteractEnabled then return end
+    
+    InstantInteractEnabled = false
+    
+    if interactConnection then
+        interactConnection:Disconnect()
+        interactConnection = nil
+    end
+    
+    Notify("Instant Interact", "Disabled", 3)
+end
+
+-- Create Main UI
+local Window = Rayfield:CreateWindow({
+    Name = "Joddy0G",
+    LoadingTitle = "Joddy0G Loading...",
+    LoadingSubtitle = "Professional Gaming Utility",
+    ConfigurationSaving = {
+        Enabled = true,
+        FolderName = "Joddy0G",
+        FileName = "Config"
+    },
+    Discord = {
+        Enabled = false,
+        Invite = "noinvitelink",
+        RememberJoins = false
+    },
+    KeySystem = false,
+    KeySettings = {
+        Title = "Joddy0G",
+        Sub
